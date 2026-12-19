@@ -1986,6 +1986,15 @@ file_has_prefix (NautilusFile *file,
 }
 
 static void
+announce_contents (GtkWidget *label,
+                   gpointer   user_data)
+{
+    g_signal_handlers_disconnect_by_func (label, announce_contents, NULL);
+    gtk_accessible_announce (GTK_ACCESSIBLE (label), gtk_label_get_text (GTK_LABEL (label)),
+                             GTK_ACCESSIBLE_ANNOUNCEMENT_PRIORITY_MEDIUM);
+}
+
+static void
 directory_contents_value_field_update (NautilusPropertiesWidget *self)
 {
     NautilusRequestStatus file_status;
@@ -2122,6 +2131,18 @@ directory_contents_value_field_update (NautilusPropertiesWidget *self)
 
     if (!deep_count_active)
     {
+        if (!self->deep_count_finished)
+        {
+            /* Cached counts can be ready before the dialog is shown. */
+            if (gtk_widget_get_mapped (self->contents_value_label))
+            {
+                announce_contents (self->contents_value_label, NULL);
+            }
+            else
+            {
+                g_signal_connect (self->contents_value_label, "map", G_CALLBACK (announce_contents), NULL);
+            }
+        }
         self->deep_count_finished = TRUE;
         stop_spinner (self);
     }

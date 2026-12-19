@@ -110,6 +110,7 @@ struct _NautilusWindow
     /* Notifications */
     AdwToastOverlay *toast_overlay;
     AdwToast *last_undo_toast;
+    guint trash_toast_id;
 
     /* Toolbar */
     GtkWidget *toolbar;
@@ -833,22 +834,51 @@ update_undo_redo_menu_items (NautilusWindow               *window,
 }
 
 static void
+show_undo_toast (NautilusWindow *window,
+                 const char     *label)
+{
+    AdwToast *toast = adw_toast_new (label);
+    adw_toast_set_button_label (toast, _("Undo"));
+    adw_toast_set_action_name (toast, "win.undo");
+    adw_toast_set_priority (toast, ADW_TOAST_PRIORITY_HIGH);
+    g_set_weak_pointer (&window->last_undo_toast, toast);
+    adw_toast_overlay_add_toast (window->toast_overlay, toast);
+}
+
+static void
+show_trash_toast (gpointer data)
+{
+    NautilusWindow *window = data;
+    NautilusFileUndoInfo *info = nautilus_file_undo_manager_get_action ();
+
+    window->trash_toast_id = 0;
+    if (info != NULL && gtk_window_is_active (GTK_WINDOW (window)) &&
+        nautilus_file_undo_manager_get_state () == NAUTILUS_FILE_UNDO_MANAGER_STATE_UNDO &&
+        nautilus_file_undo_info_get_op_type (info) == NAUTILUS_FILE_UNDO_OP_MOVE_TO_TRASH)
+    {
+        g_autofree char *label = toast_undo_deleted_get_label (info);
+        /* AdwToast announces the title and Undo, but omits the dismiss button. */
+        g_autofree char *message = g_strdup_printf (_("%s. Use Close to dismiss"), label);
+        show_undo_toast (window, message);
+    }
+}
+
+static void
 nautilus_window_on_undo_changed (NautilusFileUndoManager *manager,
                                  NautilusWindow          *window)
 {
     NautilusFileUndoInfo *undo_info;
     NautilusFileUndoManagerState state;
-    AdwToast *toast;
 
     undo_info = nautilus_file_undo_manager_get_action ();
     state = nautilus_file_undo_manager_get_state ();
 
+    g_clear_handle_id (&window->trash_toast_id, g_source_remove);
     update_undo_redo_menu_items (window, undo_info, state);
 
     if (undo_info != NULL &&
         state == NAUTILUS_FILE_UNDO_MANAGER_STATE_UNDO)
     {
-        gboolean popup_toast = FALSE;
         g_autofree gchar *label = NULL;
 
         if (nautilus_file_undo_info_get_op_type (undo_info) == NAUTILUS_FILE_UNDO_OP_MOVE_TO_TRASH)
@@ -862,8 +892,8 @@ nautilus_window_on_undo_changed (NautilusFileUndoManager *manager,
              * was the delete operation made */
             if (files != NULL && gtk_window_is_active (GTK_WINDOW (window)))
             {
-                popup_toast = TRUE;
-                label = toast_undo_deleted_get_label (undo_info);
+                /* Let focus settle on the next file before AdwToast announces Undo. */
+                window->trash_toast_id = g_timeout_add_once (250, show_trash_toast, window);
             }
         }
         else if (nautilus_file_undo_info_get_op_type (undo_info) == NAUTILUS_FILE_UNDO_OP_STARRED)
@@ -881,7 +911,6 @@ nautilus_window_on_undo_changed (NautilusFileUndoManager *manager,
                 gtk_window_is_active (GTK_WINDOW (window)) &&
                 !nautilus_file_undo_info_starred_is_starred (NAUTILUS_FILE_UNDO_INFO_STARRED (undo_info)))
             {
-                popup_toast = TRUE;
                 label = toast_undo_unstar_get_label (undo_info);
             }
         }
@@ -892,14 +921,9 @@ nautilus_window_on_undo_changed (NautilusFileUndoManager *manager,
             g_clear_weak_pointer (&window->last_undo_toast);
         }
 
-        if (popup_toast)
+        if (label != NULL)
         {
-            toast = adw_toast_new (label);
-            adw_toast_set_button_label (toast, _("Undo"));
-            adw_toast_set_action_name (toast, "win.undo");
-            adw_toast_set_priority (toast, ADW_TOAST_PRIORITY_HIGH);
-            g_set_weak_pointer (&window->last_undo_toast, toast);
-            adw_toast_overlay_add_toast (window->toast_overlay, toast);
+            show_undo_toast (window, label);
         }
     }
 }
@@ -1248,6 +1272,7 @@ nautilus_window_dispose (GObject *object)
     window = NAUTILUS_WINDOW (object);
 
     g_debug ("Destroying window");
+    g_clear_handle_id (&window->trash_toast_id, g_source_remove);
 
     /* close all slots safely */
     slots_copy = g_list_copy (window->slots);

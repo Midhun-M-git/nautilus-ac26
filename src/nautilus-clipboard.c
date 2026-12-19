@@ -299,7 +299,7 @@ nautilus_clipboard_free (NautilusClipboard *clip)
     g_free (clip);
 }
 
-void
+gboolean
 nautilus_clipboard_prepare_for_files (GdkClipboard *clipboard,
                                       GList        *files,
                                       gboolean      cut)
@@ -319,7 +319,7 @@ nautilus_clipboard_prepare_for_files (GdkClipboard *clipboard,
     providers[1] = gdk_content_provider_new_typed (GDK_TYPE_FILE_LIST, file_list);
 
     provider = gdk_content_provider_new_union (providers, 2);
-    gdk_clipboard_set_content (clipboard, provider);
+    return gdk_clipboard_set_content (clipboard, provider);
 }
 
 void

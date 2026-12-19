@@ -277,6 +277,7 @@ typedef struct
 {
     GList *added_files;
     NautilusFilesView *directory_view;
+    gboolean is_paste;
 } CopyMoveDoneData;
 
 /* forward declarations */
@@ -2677,6 +2678,12 @@ paste_callback_data_free (PasteCallbackData *data)
 
 G_DEFINE_AUTOPTR_CLEANUP_FUNC (PasteCallbackData, paste_callback_data_free)
 
+static void move_copy_items (NautilusFilesView *view,
+                             const GList       *item_uris,
+                             const char        *target_uri,
+                             int                copy_action,
+                             gboolean           paste);
+
 static void
 handle_clipboard_data (NautilusFilesView *view,
                        GList             *item_uris,
@@ -2685,8 +2692,7 @@ handle_clipboard_data (NautilusFilesView *view,
 {
     if (item_uris != NULL && destination_uri != NULL)
     {
-        nautilus_files_view_move_copy_items (view, item_uris, destination_uri,
-                                             action);
+        move_copy_items (view, item_uris, destination_uri, action, TRUE);
 
         /* If items are cut then remove from clipboard */
         if (action == GDK_ACTION_MOVE)
@@ -3959,6 +3965,18 @@ copy_move_done_callback (GHashTable *debuting_files,
     {
         g_assert (NAUTILUS_IS_FILES_VIEW (directory_view));
 
+        /* A skipped item need not abort the job. Report only observed destinations. */
+        if (success && copy_move_done_data->is_paste && directory_view->active)
+        {
+            guint count = g_hash_table_size (debuting_files);
+            if (count > 0)
+            {
+                g_autofree char *message = g_strdup_printf (ngettext ("Pasted %u item", "Pasted %u items", count), count);
+                gtk_accessible_announce (GTK_ACCESSIBLE (directory_view), message,
+                                         GTK_ACCESSIBLE_ANNOUNCEMENT_PRIORITY_MEDIUM);
+            }
+        }
+
         debuting_files_data = g_new (DebutingFilesData, 1);
         debuting_files_data->debuting_files = g_hash_table_ref (debuting_files);
         NautilusFileList *added_files = nautilus_file_list_copy (copy_move_done_data->added_files);
@@ -4345,6 +4363,15 @@ display_selection_info_idle_callback (gpointer data)
 
     view->display_selection_idle_id = 0;
     nautilus_files_view_display_selection_info (view);
+    if (view->active && !view->auto_selection)
+    {
+        g_autoptr (GtkBitset) selected = gtk_selection_model_get_selection (GTK_SELECTION_MODEL (view->model));
+        guint count = gtk_bitset_get_size (selected);
+        g_autofree char *message = count == 0 ? g_strdup (_("Selection cleared")) :
+                                   g_strdup_printf (ngettext ("%u item selected", "%u items selected", count), count);
+        gtk_accessible_announce (GTK_ACCESSIBLE (view), message,
+                                 GTK_ACCESSIBLE_ANNOUNCEMENT_PRIORITY_MEDIUM);
+    }
     nautilus_files_view_send_selection_change (view);
 
     g_object_unref (G_OBJECT (view));
@@ -5830,7 +5857,11 @@ action_copy (GSimpleAction *action,
 
     selection = nautilus_files_view_get_selection_for_file_transfer (view);
     clipboard = gtk_widget_get_clipboard (GTK_WIDGET (view));
-    nautilus_clipboard_prepare_for_files (clipboard, selection, FALSE);
+    if (nautilus_clipboard_prepare_for_files (clipboard, selection, FALSE))
+    {
+        gtk_accessible_announce (GTK_ACCESSIBLE (view), _("Copied to clipboard"),
+                                 GTK_ACCESSIBLE_ANNOUNCEMENT_PRIORITY_MEDIUM);
+    }
 }
 
 static void
@@ -5846,7 +5877,11 @@ action_cut (GSimpleAction *action,
 
     selection = nautilus_files_view_get_selection_for_file_transfer (view);
     clipboard = gtk_widget_get_clipboard (GTK_WIDGET (view));
-    nautilus_clipboard_prepare_for_files (clipboard, selection, TRUE);
+    if (nautilus_clipboard_prepare_for_files (clipboard, selection, TRUE))
+    {
+        gtk_accessible_announce (GTK_ACCESSIBLE (view), _("Cut to clipboard"),
+                                 GTK_ACCESSIBLE_ANNOUNCEMENT_PRIORITY_MEDIUM);
+    }
 }
 
 static void
@@ -8767,6 +8802,16 @@ nautilus_files_view_move_copy_items (NautilusFilesView *view,
                                      const char        *target_uri,
                                      int                copy_action)
 {
+    move_copy_items (view, item_uris, target_uri, copy_action, FALSE);
+}
+
+static void
+move_copy_items (NautilusFilesView *view,
+                 const GList       *item_uris,
+                 const char        *target_uri,
+                 int                copy_action,
+                 gboolean           paste)
+{
     NautilusFile *target_file;
 
     target_file = nautilus_file_get_existing_by_uri (target_uri);
@@ -8816,11 +8861,11 @@ nautilus_files_view_move_copy_items (NautilusFilesView *view,
     }
     nautilus_file_unref (target_file);
 
-    nautilus_file_operations_copy_move
-        (item_uris,
-        target_uri, copy_action, GTK_WIDGET (view),
-        NULL,
-        copy_move_done_callback, pre_copy_move (view));
+    CopyMoveDoneData *data = pre_copy_move (view);
+    data->is_paste = paste;
+    nautilus_file_operations_copy_move (item_uris, target_uri, copy_action,
+                                        GTK_WIDGET (view), NULL,
+                                        copy_move_done_callback, data);
 }
 
 static void
