@@ -857,9 +857,11 @@ show_trash_toast (gpointer data)
         nautilus_file_undo_info_get_op_type (info) == NAUTILUS_FILE_UNDO_OP_MOVE_TO_TRASH)
     {
         g_autofree char *label = toast_undo_deleted_get_label (info);
-        /* AdwToast announces the title and Undo, but omits the dismiss button. */
-        g_autofree char *message = g_strdup_printf (_("%s. Use Close to dismiss"), label);
-        show_undo_toast (window, message);
+        g_autofree char *announce = g_strdup_printf (_("%s. Use Undo to restore or Close to dismiss"), label);
+
+        show_undo_toast (window, label);
+        gtk_accessible_announce (GTK_ACCESSIBLE (window), announce,
+                                 GTK_ACCESSIBLE_ANNOUNCEMENT_PRIORITY_HIGH);
     }
 }
 

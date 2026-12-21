@@ -1989,9 +1989,21 @@ static void
 announce_contents (GtkWidget *label,
                    gpointer   user_data)
 {
+    const char *text;
+    GtkRoot *root;
+    GtkAccessible *target;
+
     g_signal_handlers_disconnect_by_func (label, announce_contents, NULL);
-    gtk_accessible_announce (GTK_ACCESSIBLE (label), gtk_label_get_text (GTK_LABEL (label)),
-                             GTK_ACCESSIBLE_ANNOUNCEMENT_PRIORITY_MEDIUM);
+    text = gtk_label_get_text (GTK_LABEL (label));
+    if (text == NULL || *text == '\0')
+    {
+        return;
+    }
+
+    root = gtk_widget_get_root (label);
+    target = (root != NULL) ? GTK_ACCESSIBLE (root) : GTK_ACCESSIBLE (label);
+    gtk_accessible_announce (target, text,
+                             GTK_ACCESSIBLE_ANNOUNCEMENT_PRIORITY_HIGH);
 }
 
 static void
